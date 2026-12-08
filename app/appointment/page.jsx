@@ -16,7 +16,9 @@
  * is free until somebody takes it (lib/bookingOptions.js). From the dashboard
  * a country can get its own calendar of dates, locked dates & hours (never
  * offered here), or be locked: the page then says it isn't available right
- * now and gives the salon's phone / WhatsApp.
+ * now and gives the salon's phone / WhatsApp. Outside Lebanon each city has
+ * its own schedule and lock, so the city picked decides the dates and times
+ * (a city that can't be booked is tagged "Not available").
  * The next 30 minutes can't be booked (/api/booking refuses them). A time less
  * than 3 hours away can: the reservation is saved, those times are marked
  * (SoonNotice) and the client is asked to continue on WhatsApp.
@@ -46,9 +48,11 @@ import {
   DEFAULT_SETTINGS,
   bookingClock,
   citiesOf,
-  countryOf,
+  hasCitySchedules,
   hoursFor,
+  isLockedPlace,
   normalizeSettings,
+  sameCity,
   slotKey,
   startsBy,
   timeZoneOf,
@@ -115,6 +119,7 @@ const STRINGS = {
     doneSoonText: 'Your time is less than 3 hours away, so please contact us on WhatsApp to continue your reservation.',
     continueWhatsApp: 'Continue on WhatsApp',
     errUnavailable: 'Online booking is not available in this country right now. Please contact us.',
+    errUnavailableCity: 'Online booking is not available in this city right now. Please contact us.',
     noSlots: 'No free times on this day — please choose another date.',
     serviceTypeTitle: 'Salon or home service?',
     serviceTypeHints: { salon: 'Visit us at the salon', home: 'We come to your place' },
@@ -218,6 +223,7 @@ const STRINGS = {
     doneSoonText: 'موعدك بعد أقل من 3 ساعات، لذا يرجى التواصل معنا عبر واتساب لمتابعة الحجز.',
     continueWhatsApp: 'متابعة عبر واتساب',
     errUnavailable: 'الحجز عبر الموقع غير متاح في هذه الدولة حالياً. يرجى التواصل معنا.',
+    errUnavailableCity: 'الحجز عبر الموقع غير متاح في هذه المدينة حالياً. يرجى التواصل معنا.',
     noSlots: 'لا توجد أوقات متاحة في هذا اليوم — يرجى اختيار تاريخ آخر.',
     serviceTypeTitle: 'في الصالون أم في المنزل؟',
     serviceTypeHints: { salon: 'زيارتنا في الصالون', home: 'نأتي إلى منزلك' },
@@ -323,6 +329,7 @@ const STRINGS = {
     doneSoonText: 'Votre créneau est à moins de 3 heures : merci de nous contacter sur WhatsApp pour poursuivre votre réservation.',
     continueWhatsApp: 'Continuer sur WhatsApp',
     errUnavailable: 'La réservation en ligne n’est pas disponible dans ce pays pour le moment. Veuillez nous contacter.',
+    errUnavailableCity: 'La réservation en ligne n’est pas disponible dans cette ville pour le moment. Veuillez nous contacter.',
     noSlots: 'Aucun créneau libre ce jour-là — veuillez choisir une autre date.',
     serviceTypeTitle: 'Au salon ou à domicile ?',
     serviceTypeHints: { salon: 'Venez nous voir au salon', home: 'Nous venons chez vous' },
@@ -625,14 +632,16 @@ const prettyDate = (iso, lang) => {
 
 /**
  * Start times nobody has taken on a day ('YYYY-MM-DD') in an appointment
- * country (its own calendar or the weekly hours), on that country's clock.
+ * country and city (its schedule: own calendar or the weekly hours; a
+ * country whose cities have their own, without a city: any of them), on
+ * that country's clock.
  * Past times and the next 30 minutes are gone, the rest are:
  *  - free: every time that can be booked;
  *  - soon: the free ones less than 3 hours away, which continue on WhatsApp.
  */
 const timesIn = (settings, taken, country, city, iso) => {
   const open = country
-    ? hoursFor(settings, iso, country).filter((h) => !taken.has(slotKey(country, city, iso, h)))
+    ? hoursFor(settings, iso, country, city).filter((h) => !taken.has(slotKey(country, city, iso, h)))
     : [];
   if (!open.length) return { free: [], soon: [] };
   const { cutoff, shortNotice } = bookingClock(timeZoneOf(country, settings.countries));
@@ -640,12 +649,12 @@ const timesIn = (settings, taken, country, city, iso) => {
   return { free, soon: free.filter((h) => startsBy(iso, h, shortNotice)) };
 };
 
-/** The first day with a free time in a country, from today ('' = none in the next 400 days). */
-const firstOpenDay = (settings, taken, country) => {
+/** The first day with a free time in a country (or one of its cities), from today ('' = none in the next 400 days). */
+const firstOpenDay = (settings, taken, country, city = '') => {
   const d = new Date();
   for (let i = 0; i < 400; i += 1) {
     const iso = fmtLocalDate(d);
-    if (timesIn(settings, taken, country, '', iso).free.length) return iso;
+    if (timesIn(settings, taken, country, city, iso).free.length) return iso;
     d.setDate(d.getDate() + 1);
   }
   return '';
@@ -912,7 +921,7 @@ export default function AppointmentPage() {
   // the dashboard meanwhile, is cleared
   useEffect(() => {
     if (!hour || !date) return;
-    if (taken.has(slotKey(country, city, date, hour)) || !hoursFor(settings, date, country).includes(hour)) setHour('');
+    if (taken.has(slotKey(country, city, date, hour)) || !hoursFor(settings, date, country, city).includes(hour)) setHour('');
   }, [taken, settings, hour, date, country, city]);
 
   /* ------------------------------------------------------------ derived */
@@ -947,19 +956,48 @@ export default function AppointmentPage() {
       })),
     [lang, settings, firstOpen, t]
   );
-  const cityList = useMemo(() => cityOptions(country, lang, settings.countries), [country, lang, settings]);
+  // Outside Lebanon each city has its own schedule: its first free day ('' when locked or nothing is open ahead)
+  const perCity = hasCitySchedules(settings, country);
+  const firstOpenCity = useMemo(() => {
+    const out = {};
+    if (perCity)
+      citiesOf(country, settings.countries).forEach(([en]) => {
+        out[en] = isLockedPlace(settings, country, en) ? '' : firstOpenDay(settings, taken, country, en);
+      });
+    return out;
+  }, [settings, taken, country, perCity]);
+
+  const cityList = useMemo(
+    () =>
+      cityOptions(country, lang, settings.countries).map((o) =>
+        perCity ? { ...o, tag: firstOpenCity[o.value] ? '' : t.unavailable } : o
+      ),
+    [country, lang, settings, perCity, firstOpenCity, t]
+  );
   const worldList = useMemo(() => worldCountryOptions(lang), [lang]);
   const placeChosen = !!country && !!city;
 
-  /** '' (no country yet), 'open', 'locked' (from the dashboard) or 'none' (no free date ahead). */
-  const placeState = !country
+  /** The country: '' (none yet), 'open', 'locked' (from the dashboard) or 'none' (no free date ahead in any city). */
+  const countryState = !country
     ? ''
-    : countryOf(settings, country)?.locked
+    : isLockedPlace(settings, country)
       ? 'locked'
       : firstOpen[country]
         ? 'open'
         : 'none';
-  const placeLabel = countryList.find((c) => c.value === country)?.label || country;
+  /** The place picked: the country, or its city once picked where cities have their own schedules. */
+  const cityState = perCity && city && countryState === 'open';
+  const placeState = !cityState
+    ? countryState
+    : isLockedPlace(settings, country, city)
+      ? 'locked'
+      : firstOpenCity[city]
+        ? 'open'
+        : 'none';
+  const countryLabel = countryList.find((c) => c.value === country)?.label || country;
+  const placeLabel = cityState
+    ? `${cityList.find((c) => c.value === city)?.label || city}${lang === 'ar' ? '، ' : ', '}${countryLabel}`
+    : countryLabel;
 
   /** Start times on a day ('YYYY-MM-DD') at the picked place that can be booked (see timesIn). */
   const freeHours = (iso) => (placeChosen ? timesIn(settings, taken, country, city, iso).free : []);
@@ -975,6 +1013,16 @@ export default function AppointmentPage() {
     // only when the country changes, not each time the free times refresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [country]);
+
+  // … and so does a city with its own schedule
+  useEffect(() => {
+    const first = perCity && city ? firstOpenCity[city] : '';
+    if (!first) return;
+    const [y, m] = first.split('-').map(Number);
+    setMonth(new Date(y, m - 1, 1));
+    // only when the city changes, not each time the free times refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [city]);
 
   const cartItems = useMemo(() => Object.values(cart), [cart]);
   const priceFactor = locationFactor(country, outsideFactor);
@@ -1092,7 +1140,7 @@ export default function AppointmentPage() {
     if (!form.email.trim()) e.email = t.errRequired;
     else if (!isEmail(form.email)) e.email = t.errEmail;
     if (!clientCountry) e.clientCountry = t.errRequired;
-    if (country && placeState !== 'open') e.time = t.errUnavailable;
+    if (country && placeState !== 'open') e.time = cityState ? t.errUnavailableCity : t.errUnavailable;
     else if (!placeChosen || !date || !hour) e.time = t.errTime;
     // The client took a while: the time picked is now less than 30 minutes away
     else if (startsBy(date, hour, bookingClock(timeZoneOf(country, settings.countries)).cutoff)) {
@@ -1185,13 +1233,25 @@ export default function AppointmentPage() {
           setErrors({});
           goTo(1);
         } else if (result.code === 'locked') {
-          // Locked from the dashboard meanwhile: back to the details, where
-          // the notice gives the salon's phone and WhatsApp
-          setSettings((s) => ({
-            ...s,
-            countries: s.countries.map((c) => (c.name === country ? { ...c, locked: true } : c)),
-          }));
-          setErrors({ time: t.errUnavailable });
+          // Locked from the dashboard meanwhile (the country, or the city
+          // where cities have their own schedules): back to the details,
+          // where the notice gives the salon's phone and WhatsApp. The
+          // message names the city unless the whole country is now closed.
+          const next = {
+            ...settings,
+            countries: settings.countries.map((c) =>
+              c.name !== country
+                ? c
+                : c.citySchedules
+                  ? { ...c, citySchedules: c.citySchedules.map((x) => (sameCity(x.city, city) ? { ...x, locked: true } : x)) }
+                  : { ...c, locked: true }
+            ),
+          };
+          setSettings(next);
+          setErrors({
+            time:
+              hasCitySchedules(next, country) && !isLockedPlace(next, country) ? t.errUnavailableCity : t.errUnavailable,
+          });
           goTo(2);
         } else {
           setErrors({ submit: result.error || t.errGeneric });
@@ -1670,7 +1730,7 @@ export default function AppointmentPage() {
                     searchPlaceholder={t.searchCity}
                     noResults={t.noMatches}
                     closeLabel={t.close}
-                    disabled={placeState !== 'open'}
+                    disabled={countryState !== 'open'}
                     dir={t.dir}
                     lang={lang}
                   />

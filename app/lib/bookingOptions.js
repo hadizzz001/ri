@@ -14,7 +14,9 @@
  *  - From the dashboard, each country can be locked (the page then asks the
  *    client to contact the salon) or limited to its own calendar of dates,
  *    and given locked dates & hours: times the team isn't available there,
- *    which the page doesn't offer.
+ *    which the page doesn't offer. Outside Lebanon each city has its own
+ *    schedule (`citySchedules`), with its own lock, and the dashboard lets a
+ *    date and time be open in one city of a country only.
  *
  * Places are stored by their English names (bookings, emails, pricing rules);
  * the Arabic page shows their Arabic names.
@@ -191,7 +193,7 @@ const normalizeDates = (list) => {
   return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 };
 
-/** A country's locked dates & hours: [{ date, from, until }], a missing time = the whole day. */
+/** A place's locked dates & hours: [{ date, from, until }], a missing time = the whole day. */
 const normalizeUnavailable = (list) => {
   const byKey = new Map();
   (Array.isArray(list) ? list : [])
@@ -207,31 +209,64 @@ const normalizeUnavailable = (list) => {
   return [...byKey.values()].sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
 };
 
+/** The same city name, whatever the spaces and letter case. */
+export const sameCity = (a, b) =>
+  String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+/**
+ * Each city's own schedule, in the order of the cities: a country other than
+ * Lebanon saved from a dashboard that gives cities their own. null = the
+ * country's schedule applies to all its cities (Lebanon, or saved before).
+ * A city missing from the list (added since) has no dates yet.
+ */
+const normalizeCitySchedules = (list, name, cities) => {
+  if (name === LEBANON || !Array.isArray(list)) return null;
+  return cities.map(([city]) => {
+    const own = list.find((x) => typeof x?.city === 'string' && sameCity(x.city, city));
+    return own
+      ? {
+          city,
+          locked: own.locked === true,
+          mode: own.mode === 'weekly' ? 'weekly' : 'dates',
+          dates: normalizeDates(own.dates),
+          unavailable: normalizeUnavailable(own.unavailable),
+        }
+      : { city, locked: false, mode: 'dates', dates: [], unavailable: [] };
+  });
+};
+
 /**
  * The schedule saved from the dashboard (BookingSettings document), with the
  * defaults for anything missing: { countries, weekly, overrides }.
- * Each country also has:
+ * A schedule (each country's, and each city's in `citySchedules`) has:
  *  - locked:      online booking is paused there (the page shows the salon's contact)
  *  - mode:        'weekly' = the weekly hours and specific dates below,
  *                 'dates'  = only the dates of its own calendar (`dates`)
  *  - unavailable: its locked dates & hours, [{ date, from, until }] (all day =
  *                 00:00 to 24:00): never offered, in either mode
+ * A country with `citySchedules` (outside Lebanon) uses each city's own,
+ * while its own `locked` still pauses the whole country.
  * Same rules as dash/app/utils/bookingSchedule.ts.
  */
 export function normalizeSettings(raw) {
   const countries = (Array.isArray(raw?.countries) ? raw.countries : [])
-    .map((c) => ({
-      name: String(c?.name || '').trim(),
-      ar: String(c?.ar || '').trim(),
-      timeZone: String(c?.timeZone || 'Asia/Beirut'),
-      cities: (Array.isArray(c?.cities) ? c.cities : [])
+    .map((c) => {
+      const name = String(c?.name || '').trim();
+      const cities = (Array.isArray(c?.cities) ? c.cities : [])
         .map((x) => (Array.isArray(x) ? [String(x[0] || '').trim(), String(x[1] || '').trim()] : [String(x || '').trim(), '']))
-        .filter((x) => x[0]),
-      locked: c?.locked === true,
-      mode: c?.mode === 'dates' ? 'dates' : 'weekly',
-      dates: normalizeDates(c?.dates),
-      unavailable: normalizeUnavailable(c?.unavailable),
-    }))
+        .filter((x) => x[0]);
+      return {
+        name,
+        ar: String(c?.ar || '').trim(),
+        timeZone: String(c?.timeZone || 'Asia/Beirut'),
+        cities,
+        locked: c?.locked === true,
+        mode: c?.mode === 'dates' ? 'dates' : 'weekly',
+        dates: normalizeDates(c?.dates),
+        unavailable: normalizeUnavailable(c?.unavailable),
+        citySchedules: normalizeCitySchedules(c?.citySchedules, name, cities),
+      };
+    })
     .filter((c) => c.name && c.cities.length);
   const weekly = DEFAULT_WEEKLY.map((def, i) => {
     const w = Array.isArray(raw?.weekly) ? raw.weekly[i] : null;
@@ -249,7 +284,7 @@ export function normalizeSettings(raw) {
   return {
     countries: countries.length
       ? countries
-      : COUNTRIES.map((c) => ({ ...c, locked: false, mode: 'weekly', dates: [], unavailable: [] })),
+      : COUNTRIES.map((c) => ({ ...c, locked: false, mode: 'weekly', dates: [], unavailable: [], citySchedules: null })),
     weekly,
     overrides,
   };
@@ -275,10 +310,10 @@ export const countryOf = (settings, name) =>
 const isLockedAt = (locks, hour) =>
   locks.some((t) => toMin(hour) < toMin(t.until) && toMin(hour) + SLOT_MINUTES > toMin(t.from));
 
-/** Start times of a date before the country's locked hours: its own calendar, else the specific date or weekday. */
-const openHours = (s, iso, c) => {
-  if (c?.mode === 'dates') {
-    const own = c.dates.find((x) => x.date === iso);
+/** Start times of a date before a schedule's locked hours: its own calendar, else the specific date or weekday. */
+const openHours = (s, iso, p) => {
+  if (p?.mode === 'dates') {
+    const own = p.dates.find((x) => x.date === iso);
     return own ? slotsBetween(own.from, own.until) : [];
   }
   const o = s.overrides.find((x) => x.date === iso);
@@ -288,20 +323,48 @@ const openHours = (s, iso, c) => {
   return day?.open ? slotsBetween(day.from, day.until) : [];
 };
 
+/** The open start times of a date under one schedule (a country's or a city's): none when it is locked. */
+const placeHours = (s, iso, p) => {
+  if (p.locked) return [];
+  const open = openHours(s, iso, p);
+  const locks = p.unavailable.filter((t) => t.date === iso);
+  return locks.length ? open.filter((h) => !isLockedAt(locks, h)) : open;
+};
+
+/** Does this appointment country give each city its own schedule (the city is then checked too)? */
+export const hasCitySchedules = (settings, country) => !!countryOf(settings, country)?.citySchedules;
+
 /**
- * The open start times of a date ("YYYY-MM-DD") in an appointment country:
- *  - a locked country: none;
- *  - a country with its own calendar: that date's hours, nothing on other days;
- *  - otherwise a specific date first, else its weekday;
- * minus the country's locked dates & hours (a day locked all day has none).
+ * Is online booking paused at a place: its country is locked or, where cities
+ * have their own schedules, the city is (without a city: all of them are).
  */
-export function hoursFor(settings, iso, country) {
+export function isLockedPlace(settings, country, city) {
+  const c = countryOf(settings, country);
+  if (!c) return false;
+  if (c.locked) return true;
+  if (!c.citySchedules) return false;
+  if (!city) return c.citySchedules.length > 0 && c.citySchedules.every((x) => x.locked);
+  return !!c.citySchedules.find((x) => sameCity(x.city, city))?.locked;
+}
+
+/**
+ * The open start times of a date ("YYYY-MM-DD") in an appointment country
+ * (and city, where cities have their own schedules):
+ *  - a locked country or city: none;
+ *  - a schedule with its own calendar: that date's hours, nothing on other days;
+ *  - otherwise a specific date first, else its weekday;
+ * minus its locked dates & hours (a day locked all day has none). Without a
+ * city, a country whose cities have their own schedules is open whenever one
+ * of them is.
+ */
+export function hoursFor(settings, iso, country, city) {
   const s = settings || DEFAULT_SETTINGS;
   const c = country ? countryOf(s, country) : null;
-  if (c?.locked) return [];
-  const open = openHours(s, iso, c);
-  const locks = (c?.unavailable || []).filter((t) => t.date === iso);
-  return locks.length ? open.filter((h) => !isLockedAt(locks, h)) : open;
+  if (!c) return openHours(s, iso, null);
+  if (c.locked) return [];
+  if (!c.citySchedules) return placeHours(s, iso, c);
+  const places = city ? c.citySchedules.filter((x) => sameCity(x.city, city)) : c.citySchedules;
+  return [...new Set(places.flatMap((p) => placeHours(s, iso, p)))].sort();
 }
 
 /** The time zone of an appointment country (Beirut when unknown). */

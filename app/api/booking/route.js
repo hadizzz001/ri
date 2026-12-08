@@ -4,7 +4,7 @@ import clientPromise from '../../lib/mongodb';
 import { getCurrentUser } from '../../lib/auth';
 import { sendClientConfirmation } from '../../lib/appointmentEmails';
 import { SERVICE_TYPES, bookingTotals, locationFactor, outsideFactorOf, priceAt } from '../../lib/bookingPrice';
-import { bookingClock, countryOf, hoursFor, isCity, startsBy, timeZoneOf } from '../../lib/bookingOptions';
+import { bookingClock, hoursFor, isCity, isLockedPlace, startsBy, timeZoneOf } from '../../lib/bookingOptions';
 import { getBookingSettings } from '../../lib/bookingSettings';
 import { scheduleHourReminder } from '../../lib/hourReminders';
 import { GUEST_COOKIE, guestCookieOptions, guestSession, notifyBooking } from '../../lib/notifications';
@@ -67,14 +67,15 @@ export async function POST(request) {
     if (!isCity(country, city, settings.countries)) {
       return NextResponse.json({ error: 'Please choose your country and city' }, { status: 400 });
     }
-    // Locked from the dashboard: the booking page asks the client to call instead
-    if (countryOf(settings, country)?.locked) {
+    // Locked from the dashboard (the country, or the city where cities have
+    // their own schedules): the booking page asks the client to call instead
+    if (isLockedPlace(settings, country, city)) {
       return NextResponse.json(
         { error: 'Online booking in this country is not available right now. Please contact us.', code: 'locked' },
         { status: 409 }
       );
     }
-    if (!isDate(date) || !hoursFor(settings, date, country).includes(hour)) {
+    if (!isDate(date) || !hoursFor(settings, date, country, city).includes(hour)) {
       return NextResponse.json({ error: 'Please choose another date and time' }, { status: 400 });
     }
     // Past times and the next 30 minutes can't be booked, on the clock of the

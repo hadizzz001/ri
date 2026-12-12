@@ -11,7 +11,10 @@
  *  - Tax — a percentage set in the dashboard — is added on top for home
  *    service only (salon bookings are tax free), except in Beirut, which
  *    is always tax free.
- *  - Bookings outside Lebanon are confirmed with a 25% deposit of the taxed
+ *  - The payment method picked on the last step adds its fee, a percentage
+ *    of everything above (tax included): Whish 1.5%, Visa / Mastercard and
+ *    bank transfer 3.5%. The dashboard can change the method later.
+ *  - Bookings outside Lebanon are confirmed with a 25% deposit of the
  *    total; bookings inside Lebanon need none.
  *
  * Plain data + pure helpers only — safe to import from client and server.
@@ -64,11 +67,27 @@ export const taxPercentFor = ({ country, city }, dashboardPercent) =>
 export const depositRate = (country) => (country && !isLebanon(country) ? DEPOSIT_RATE : 0);
 
 /**
+ * How the client pays, with the fee each adds to the total (%). Named in
+ * each language in bookingMessage.js; the dashboard keeps the same list
+ * (dash/app/utils/appointments.ts).
+ */
+export const PAYMENT_METHODS = [
+  { id: 'whish', fee: 1.5 },
+  { id: 'card', fee: 3.5 }, // Visa / Mastercard
+  { id: 'bank', fee: 3.5 }, // bank transfer
+];
+
+export const isPaymentMethod = (id) => PAYMENT_METHODS.some((p) => p.id === id);
+
+/** The fee of a payment method, in % (0 before one is picked). */
+export const paymentFeePercent = (id) => PAYMENT_METHODS.find((p) => p.id === id)?.fee || 0;
+
+/**
  * Totals for cart lines of { price, qty }, prices already at the location
  * rate (see locationFactor). `taxPercent` is the dashboard's percentage; the
  * one applied (0 in Beirut) is returned.
  */
-export function bookingTotals(items, { country, city, serviceType, taxPercent }) {
+export function bookingTotals(items, { country, city, serviceType, taxPercent, paymentMethod }) {
   const subtotal = round2(
     items.reduce((a, i) => a + Number(i.price) * (Number(i.qty) || 1), 0)
   );
@@ -76,7 +95,20 @@ export function bookingTotals(items, { country, city, serviceType, taxPercent })
   // Tax applies to home service only — salon bookings are tax free.
   const rate = serviceType === 'home' ? taxPercentFor({ country, city }, taxPercent) : 0;
   const tax = round2(((subtotal + homeFee) * rate) / 100);
-  const total = round2(subtotal + homeFee + tax);
+  // The payment method's fee is a share of all of the above, tax included
+  const beforeFee = round2(subtotal + homeFee + tax);
+  const feePercent = paymentFeePercent(paymentMethod);
+  const paymentFee = round2((beforeFee * feePercent) / 100);
+  const total = round2(beforeFee + paymentFee);
 
-  return { subtotal, homeFee, taxPercent: rate, tax, total, deposit: round2(total * depositRate(country)) };
+  return {
+    subtotal,
+    homeFee,
+    taxPercent: rate,
+    tax,
+    paymentFeePercent: feePercent,
+    paymentFee,
+    total,
+    deposit: round2(total * depositRate(country)),
+  };
 }

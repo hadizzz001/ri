@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../context/AuthContext";
 import ProductCard from "../../components1/shop/ProductCard";
-import { bookingDeposit, bookingText, continueLink, longDate, money } from "../lib/bookingMessage";
+import { bookingDeposit, bookingText, continueLink, longDate, money, paymentMethodName } from "../lib/bookingMessage";
 
 const TABS = [["profile", "Profile"], ["appointments", "Appointments"], ["wishlist", "Wishlist"], ["orders", "Orders"]];
 
@@ -168,6 +168,7 @@ export default function AccountPage() {
               bookings.map((b) => {
                 const upcoming = isUpcoming(b);
                 const deposit = bookingDeposit(b);
+                const payment = paymentMethodName(b);
                 const services = (b.cart || []).map((i) => `${i.title}${i.qty > 1 ? ` × ${i.qty}` : ""}`).join(", ");
                 return (
                   <div className="ac__order" key={b._id}>
@@ -175,7 +176,7 @@ export default function AccountPage() {
                       <b>{longDate(b.date)} · {b.hour}</b>
                       <div><small>{b.city}, {b.country} · {bookingText("en").serviceTypes[b.serviceType] || "Appointment"} · Ref {b.reference}</small></div>
                       {services && <div><small>{services}</small></div>}
-                      <div><small>Total {money(b.total)}{deposit ? ` · Deposit to confirm ${money(deposit)}` : ""}</small></div>
+                      <div><small>Total {money(b.total)}{payment ? ` · ${payment}` : ""}{deposit ? ` · Deposit to confirm ${money(deposit)}` : ""}</small></div>
                       {b.status === "cancelled" && b.cancelledAt && (
                         <div><small>Cancelled on {new Date(b.cancelledAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</small></div>
                       )}

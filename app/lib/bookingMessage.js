@@ -24,13 +24,17 @@ export const BOOKING_MESSAGE = {
     location: 'Location',
     serviceType: 'Service type',
     serviceTypes: { salon: 'Salon service', home: 'Home service' },
+    paymentMethod: 'Payment method',
+    paymentMethods: { whish: 'Whish', card: 'Visa / Mastercard', bank: 'Bank transfer' },
     date: 'Date',
     time: 'Time',
     duration: 'Duration',
     services: 'Services',
     subtotal: 'Subtotal',
     homeFee: 'Home service (×2)',
+    discount: 'Discount',
     tax: 'Tax',
+    paymentFee: 'Payment fee',
     total: 'Total',
     deposit: 'Deposit to confirm (25%)',
     notes: 'Notes',
@@ -57,13 +61,17 @@ export const BOOKING_MESSAGE = {
     location: 'الموقع',
     serviceType: 'نوع الخدمة',
     serviceTypes: { salon: 'خدمة في الصالون', home: 'خدمة منزلية' },
+    paymentMethod: 'طريقة الدفع',
+    paymentMethods: { whish: 'Whish', card: 'Visa / Mastercard', bank: 'تحويل مصرفي' },
     date: 'التاريخ',
     time: 'الوقت',
     duration: 'المدة',
     services: 'الخدمات',
     subtotal: 'المجموع الفرعي',
     homeFee: 'خدمة منزلية (ضعف السعر)',
+    discount: 'الخصم',
     tax: 'الضريبة',
+    paymentFee: 'رسوم الدفع',
     total: 'الإجمالي',
     deposit: 'العربون للتأكيد (25%)',
     notes: 'ملاحظات',
@@ -94,13 +102,17 @@ BOOKING_MESSAGE.fr = {
   staffs: { hijab: 'Hijab', rafi: 'Rafi', regular: 'Général' },
   serviceType: 'Type de service',
   serviceTypes: { salon: 'Au salon', home: 'À domicile' },
+  paymentMethod: 'Mode de paiement',
+  paymentMethods: { whish: 'Whish', card: 'Visa / Mastercard', bank: 'Virement bancaire' },
   date: 'Date',
   time: 'Heure',
   duration: 'Durée',
   services: 'Services',
   subtotal: 'Sous-total',
   homeFee: 'Service à domicile (×2)',
+  discount: 'Remise',
   tax: 'Taxe',
+  paymentFee: 'Frais de paiement',
   total: 'Total',
   deposit: 'Acompte de confirmation (25 %)',
   notes: 'Remarques',
@@ -155,21 +167,31 @@ export const cartDuration = (cart = []) =>
 
 /**
  * [label, amount] rows between the services and the total — subtotal, home
- * service and tax — keeping only those that apply (none when the total is
- * just the services).
+ * service, a discount given from the dashboard, tax and the payment
+ * method's fee — keeping only those that apply (none when the total is just
+ * the services).
  */
 export function priceLines(booking, lang = 'en') {
   const t = bookingText(lang);
   const homeFee = Number(booking.homeFee) || 0;
+  const discount = Number(booking.discount) || 0;
   const tax = Number(booking.tax) || 0;
-  if (!homeFee && !tax) return [];
+  const paymentFee = Number(booking.paymentFee) || 0;
+  if (!homeFee && !discount && !tax && !paymentFee) return [];
+  const pct = (p) => (Number(p) > 0 ? ` (${Number(p)}%)` : '');
 
   return [
     [t.subtotal, money(booking.subtotal)],
     homeFee ? [t.homeFee, money(homeFee)] : null,
+    discount ? [`${t.discount}${pct(booking.discountPercent)}`, `-${money(discount)}`] : null,
     tax ? [`${t.tax} (${booking.taxPercent}%)`, money(tax)] : null,
+    paymentFee ? [`${t.paymentFee}${pct(booking.paymentFeePercent)}`, money(paymentFee)] : null,
   ].filter(Boolean);
 }
+
+/** The payment method's name in `lang` ('' when none was picked, as on older bookings). */
+export const paymentMethodName = (booking, lang = 'en') =>
+  bookingText(lang).paymentMethods[booking?.paymentMethod] || '';
 
 /**
  * Deposit asked to confirm the booking: bookings outside Lebanon only (0 for
@@ -198,6 +220,7 @@ export function buildBookingText(booking, lang = 'en') {
   const items = booking.cart || [];
   const minutes = cartDuration(items);
   const serviceType = t.serviceTypes[booking.serviceType];
+  const payment = paymentMethodName(booking, lang);
   const deposit = bookingDeposit(booking);
 
   const services = items.map((i) => {
@@ -218,6 +241,7 @@ export function buildBookingText(booking, lang = 'en') {
     `${t.location}: ${booking.city}, ${booking.country}`,
     t.staffs[booking.staff] ? `${t.staff}: ${t.staffs[booking.staff]}` : null,
     serviceType ? `${t.serviceType}: ${serviceType}` : null,
+    payment ? `${t.paymentMethod}: ${payment}` : null,
     `${t.date}: ${longDate(booking.date, lang)}`,
     `${t.time}: ${booking.hour}`,
     minutes ? `${t.duration}: ${minutes} ${t.mins}` : null,

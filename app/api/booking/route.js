@@ -3,7 +3,14 @@ import { ObjectId } from 'mongodb';
 import clientPromise from '../../lib/mongodb';
 import { getCurrentUser } from '../../lib/auth';
 import { sendClientConfirmation } from '../../lib/appointmentEmails';
-import { SERVICE_TYPES, bookingTotals, locationFactor, outsideFactorOf, priceAt } from '../../lib/bookingPrice';
+import {
+  SERVICE_TYPES,
+  bookingTotals,
+  isPaymentMethod,
+  locationFactor,
+  outsideFactorOf,
+  priceAt,
+} from '../../lib/bookingPrice';
 import { bookingClock, hoursFor, isCity, isLockedPlace, startsBy, timeZoneOf } from '../../lib/bookingOptions';
 import { getBookingSettings } from '../../lib/bookingSettings';
 import { scheduleHourReminder } from '../../lib/hourReminders';
@@ -37,6 +44,7 @@ export async function POST(request) {
       cart = [],
       lang = 'en',
       staff,
+      paymentMethod,
     } = body;
     const country = String(body.country || '').trim();
     const city = String(body.city || '').trim();
@@ -95,6 +103,14 @@ export async function POST(request) {
     if (!SERVICE_TYPES.includes(serviceType)) {
       return NextResponse.json({ error: 'Please choose salon or home service' }, { status: 400 });
     }
+    // Its fee is part of the price. A page opened before the field existed
+    // doesn't send one: reloading it shows the field.
+    if (!isPaymentMethod(paymentMethod)) {
+      return NextResponse.json(
+        { error: 'Please reload the page and choose a payment method.', code: 'payment-method' },
+        { status: 400 }
+      );
+    }
     if (!Array.isArray(cart) || cart.length === 0) {
       return NextResponse.json({ error: 'No services selected' }, { status: 400 });
     }
@@ -136,13 +152,12 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Selected services not found' }, { status: 400 });
     }
 
-    // Beirut is tax free and only bookings abroad take a deposit
-    const { subtotal, homeFee, taxPercent, tax, total, deposit } = bookingTotals(lineItems, {
-      country,
-      city,
-      serviceType,
-      taxPercent: taxDoc?.percent,
-    });
+    // Beirut is tax free, the payment method adds its fee and only bookings
+    // abroad take a deposit
+    const { subtotal, homeFee, taxPercent, tax, paymentFeePercent, paymentFee, total, deposit } = bookingTotals(
+      lineItems,
+      { country, city, serviceType, taxPercent: taxDoc?.percent, paymentMethod }
+    );
     const reference = makeReference();
 
     // ---- Make sure the slot is still free (the city in any letter case), and take it
@@ -176,12 +191,15 @@ export async function POST(request) {
       lang: ['ar', 'fr'].includes(lang) ? lang : 'en',
       staff, // 'rafi' | 'regular' ('hijab' is booked on WhatsApp) — the team column on the dashboard
       serviceType, // 'salon' | 'home'
+      paymentMethod, // 'whish' | 'card' (Visa / Mastercard) | 'bank'
       cart: lineItems,
       outsideFactor, // the outside-Lebanon multiplier in force (named in the price note)
       subtotal,
       homeFee,
       taxPercent,
       tax,
+      paymentFeePercent,
+      paymentFee,
       total,
       deposit,
       // The time is taken right away, and booked = confirmed unless it's short notice
@@ -207,6 +225,8 @@ export async function POST(request) {
       homeFee: String(homeFee),
       taxPercent: String(taxPercent),
       tax: String(tax),
+      paymentFeePercent: String(paymentFeePercent),
+      paymentFee: String(paymentFee),
       total: String(total),
       bookingId: result.insertedId,
     });
@@ -238,6 +258,9 @@ export async function POST(request) {
       homeFee,
       taxPercent,
       tax,
+      paymentMethod,
+      paymentFeePercent,
+      paymentFee,
       total,
       deposit,
       outsideFactor,

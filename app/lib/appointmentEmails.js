@@ -12,6 +12,7 @@ import {
   continueLink,
   longDate,
   money,
+  paymentMethodName,
   priceLines,
   priceNoteLines,
   showsPriceNote,
@@ -139,6 +140,7 @@ function buildBody(booking, lang, { title, intro, footer, cancelled = false }) {
   const items = booking.cart || [];
   const minutes = cartDuration(items);
   const serviceType = m.serviceTypes[booking.serviceType];
+  const payment = paymentMethodName(booking, lang);
   const tableStyle = 'width:100%;border-collapse:collapse;font-size:14px';
 
   const detailsHtml = `
@@ -150,6 +152,7 @@ function buildBody(booking, lang, { title, intro, footer, cancelled = false }) {
       row(m.email, esc(booking.email)),
       row(m.location, `${esc(booking.city)}, ${esc(booking.country)}`),
       serviceType ? row(m.serviceType, serviceType) : '',
+      payment ? row(m.paymentMethod, payment) : '',
       row(m.date, longDate(booking.date, lang)),
       row(m.time, esc(booking.hour)),
       minutes ? row(m.duration, `${minutes} ${m.mins}`) : '',

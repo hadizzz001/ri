@@ -27,6 +27,8 @@ export const shapeBooking = (b) => ({
   homeFee: b.homeFee,
   taxPercent: b.taxPercent,
   tax: b.tax,
+  paymentMethod: b.paymentMethod || '',
+  paymentFee: b.paymentFee,
   total: b.total,
   deposit: b.deposit,
   notes: b.notes,

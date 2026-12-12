@@ -7,7 +7,9 @@
  *                       staff). Hijab isn't booked online: picking it shows
  *                       HijabNotice and the client continues on WhatsApp.
  *  Step 2 — Details    (contact form, country / city, calendar, time slots)
- *  Step 3 — Services   (categories + service list, salon or home, confirm)
+ *  Step 3 — Services   (salon or home, payment method, categories + service
+ *                       list, confirm). The payment method adds its fee to
+ *                       the total (Whish 1.5%, Visa / Mastercard or bank 3.5%).
  *
  * Tax is only added once a city outside Beirut is chosen (lib/bookingPrice.js).
  * Outside Lebanon prices are × the multiplier set in the dashboard (/api/tax).
@@ -35,9 +37,10 @@ import './appointment.css';
 import './appointment-steps.css';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
-import { bookingText, buildBookingText, localeOf, priceLines } from '../lib/bookingMessage';
+import { bookingText, buildBookingText, localeOf, paymentMethodName, priceLines } from '../lib/bookingMessage';
 import {
   DEFAULT_OUTSIDE_FACTOR,
+  PAYMENT_METHODS,
   SERVICE_TYPES,
   bookingTotals,
   homeFactor,
@@ -125,6 +128,8 @@ const STRINGS = {
     serviceTypeHints: { salon: 'Visit us at the salon', home: 'We come to your place' },
     samePrice: 'Standard price',
     doublePrice: '×2 price',
+    paymentTitle: 'Payment method',
+    choosePayment: 'Choose how you will pay',
     yourDetails: 'Your details',
     name: 'Full name',
     phone: 'Phone number',
@@ -146,6 +151,7 @@ const STRINGS = {
     errPhone: 'Please enter a valid phone number',
     errCart: 'Please select at least one service',
     errServiceType: 'Please choose salon or home service',
+    errPayment: 'Please choose a payment method',
     errTime: 'Please choose the place, date and time',
     errTaken: 'Sorry, this time has just been booked by someone else. Please choose another time.',
     errTooSoon: 'This time is now less than 30 minutes away, so it can’t be booked online. Please choose a later time or contact us on WhatsApp.',
@@ -229,6 +235,8 @@ const STRINGS = {
     serviceTypeHints: { salon: 'زيارتنا في الصالون', home: 'نأتي إلى منزلك' },
     samePrice: 'السعر العادي',
     doublePrice: 'ضعف السعر',
+    paymentTitle: 'طريقة الدفع',
+    choosePayment: 'اختر طريقة الدفع',
     yourDetails: 'معلوماتك',
     name: 'الاسم الكامل',
     phone: 'رقم الهاتف',
@@ -250,6 +258,7 @@ const STRINGS = {
     errPhone: 'يرجى إدخال رقم هاتف صحيح',
     errCart: 'يرجى اختيار خدمة واحدة على الأقل',
     errServiceType: 'يرجى اختيار الخدمة في الصالون أو في المنزل',
+    errPayment: 'يرجى اختيار طريقة الدفع',
     errTime: 'يرجى اختيار المكان والتاريخ والوقت',
     errTaken: 'عذراً، تمّ حجز هذا الوقت للتوّ. يرجى اختيار وقت آخر.',
     errTooSoon: 'أصبح هذا الوقت بعد أقل من 30 دقيقة، فلا يمكن حجزه عبر الموقع. يرجى اختيار وقت لاحق أو التواصل معنا عبر واتساب.',
@@ -335,6 +344,8 @@ const STRINGS = {
     serviceTypeHints: { salon: 'Venez nous voir au salon', home: 'Nous venons chez vous' },
     samePrice: 'Prix standard',
     doublePrice: 'Prix ×2',
+    paymentTitle: 'Mode de paiement',
+    choosePayment: 'Choisissez votre mode de paiement',
     yourDetails: 'Vos coordonnées',
     name: 'Nom complet',
     phone: 'Numéro de téléphone',
@@ -356,6 +367,7 @@ const STRINGS = {
     errPhone: 'Veuillez saisir un numéro valide',
     errCart: 'Veuillez choisir au moins un service',
     errServiceType: 'Veuillez choisir salon ou domicile',
+    errPayment: 'Veuillez choisir un mode de paiement',
     errTime: 'Veuillez choisir le lieu, la date et l’heure',
     errTaken: 'Désolé, ce créneau vient d’être réservé par quelqu’un d’autre. Veuillez en choisir un autre.',
     errTooSoon: 'Ce créneau est maintenant à moins de 30 minutes et ne peut plus être réservé en ligne. Veuillez choisir une heure plus tardive ou nous contacter sur WhatsApp.',
@@ -844,6 +856,7 @@ export default function AppointmentPage() {
   const [date, setDate] = useState('');
   const [hour, setHour] = useState('');
   const [serviceType, setServiceType] = useState(''); // 'salon' | 'home'
+  const [paymentMethod, setPaymentMethod] = useState(''); // 'whish' | 'card' | 'bank'
   const [taxPercent, setTaxPercent] = useState(0);
   const [outsideFactor, setOutsideFactor] = useState(DEFAULT_OUTSIDE_FACTOR); // set in the dashboard
 
@@ -1028,7 +1041,7 @@ export default function AppointmentPage() {
   const priceFactor = locationFactor(country, outsideFactor);
   const totals = bookingTotals(
     cartItems.map((i) => ({ price: priceAt(i.price, priceFactor), qty: i.qty })),
-    { country, city, serviceType, taxPercent }
+    { country, city, serviceType, taxPercent, paymentMethod }
   );
   const totalLines = priceLines(totals, lang);
   const homeCostsMore = homeFactor('home', country) > 1;
@@ -1167,14 +1180,26 @@ export default function AppointmentPage() {
     }
   };
 
+  /**
+   * Confirm was pressed with something missing on this step: the first
+   * message is brought into view (Confirm stays on screen while the page
+   * scrolls, so the field can be far above or below it).
+   */
+  const showFirstError = () =>
+    window.requestAnimationFrame(() =>
+      document.querySelector('.fr-main .fr-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    );
+
   const validateDetails = () => {
     const e = contactErrors();
     if (!staff) e.staff = t.errStaff;
     if (!serviceType) e.serviceType = t.errServiceType;
+    if (!paymentMethod) e.paymentMethod = t.errPayment;
     if (cartItems.length === 0) e.cart = t.errCart;
     setErrors(e);
     if (e.staff) goTo(1);
     else if (['name', 'phone', 'email', 'clientCountry', 'time'].some((k) => e[k])) goTo(2);
+    else if (Object.keys(e).length) showFirstError();
     return Object.keys(e).length === 0;
   };
 
@@ -1206,6 +1231,7 @@ export default function AppointmentPage() {
           date,
           hour,
           serviceType,
+          paymentMethod,
           staff,
           lang,
           cart: cartItems.map((i) => ({ id: i.id, qty: i.qty })),
@@ -1273,6 +1299,9 @@ export default function AppointmentPage() {
         homeFee: result.homeFee,
         taxPercent: result.taxPercent,
         tax: result.tax,
+        paymentMethod: result.paymentMethod,
+        paymentFeePercent: result.paymentFeePercent,
+        paymentFee: result.paymentFee,
         total: result.total,
         deposit: result.deposit,
         outsideFactor: result.outsideFactor, // named in the note on prices
@@ -1317,6 +1346,7 @@ export default function AppointmentPage() {
     setDate('');
     setHour('');
     setServiceType('');
+    setPaymentMethod('');
     setStaff('');
     setForm({ name: user?.name || '', phone: user?.phone || '', email: user?.email || '', notes: '' });
     setErrors({});
@@ -1397,6 +1427,12 @@ export default function AppointmentPage() {
               <span>{m.serviceType}</span>
               <span>{m.serviceTypes[done.serviceType]}</span>
             </div>
+            {paymentMethodName(done, lang) && (
+              <div className="fr-done-row">
+                <span>{m.paymentMethod}</span>
+                <span>{paymentMethodName(done, lang)}</span>
+              </div>
+            )}
             {done.cart.map((i) => (
               <div className="fr-done-row" key={i.id}>
                 <span>
@@ -1825,6 +1861,32 @@ export default function AppointmentPage() {
               </div>
               {errors.serviceType && <p className="fr-error">{errors.serviceType}</p>}
 
+              <h2 className="fr-h2" id="fr-payment-title">
+                {t.paymentTitle}
+              </h2>
+              <div className="fr-field fr-payment">
+                <select
+                  id="fr-payment"
+                  aria-labelledby="fr-payment-title"
+                  className={`fr-input ${errors.paymentMethod ? 'has-error' : ''}`}
+                  value={paymentMethod}
+                  onChange={(e) => {
+                    setPaymentMethod(e.target.value);
+                    setErrors((x) => ({ ...x, paymentMethod: undefined }));
+                  }}
+                >
+                  <option value="" disabled>
+                    {t.choosePayment}
+                  </option>
+                  {PAYMENT_METHODS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {/* the % is isolated so Arabic shows "(+1.5%)" whole, not split around the Latin name */}
+                      {`${m.paymentMethods[p.id]} (\u2066+${p.fee}%\u2069)`}
+                    </option>
+                  ))}
+                </select>
+                {errors.paymentMethod && <p className="fr-error">{errors.paymentMethod}</p>}
+              </div>
 
               <h2 className="fr-h2">{t.selectServices}</h2>
               <div className="fr-chips" role="group" aria-label={t.steps[0]}>

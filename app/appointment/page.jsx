@@ -9,7 +9,8 @@
  *  Step 2 — Details    (contact form, country / city, calendar, time slots)
  *  Step 3 — Services   (salon or home, payment method, categories + service
  *                       list, confirm). The payment method adds its fee to
- *                       the total (Whish 1.5%, Visa / Mastercard or bank 3.5%).
+ *                       the total (Whish 1.5%, Visa / Mastercard or bank
+ *                       3.5%, cash nothing). Cash is picked until changed.
  *
  * Tax is only added once a city outside Beirut is chosen (lib/bookingPrice.js).
  * Outside Lebanon prices are × the multiplier set in the dashboard (/api/tax).
@@ -40,6 +41,7 @@ import { useAuth } from '../context/AuthContext';
 import { bookingText, buildBookingText, localeOf, paymentMethodName, priceLines } from '../lib/bookingMessage';
 import {
   DEFAULT_OUTSIDE_FACTOR,
+  DEFAULT_PAYMENT_METHOD,
   PAYMENT_METHODS,
   SERVICE_TYPES,
   bookingTotals,
@@ -129,7 +131,6 @@ const STRINGS = {
     samePrice: 'Standard price',
     doublePrice: '×2 price',
     paymentTitle: 'Payment method',
-    choosePayment: 'Choose how you will pay',
     yourDetails: 'Your details',
     name: 'Full name',
     phone: 'Phone number',
@@ -151,7 +152,6 @@ const STRINGS = {
     errPhone: 'Please enter a valid phone number',
     errCart: 'Please select at least one service',
     errServiceType: 'Please choose salon or home service',
-    errPayment: 'Please choose a payment method',
     errTime: 'Please choose the place, date and time',
     errTaken: 'Sorry, this time has just been booked by someone else. Please choose another time.',
     errTooSoon: 'This time is now less than 30 minutes away, so it can’t be booked online. Please choose a later time or contact us on WhatsApp.',
@@ -236,7 +236,6 @@ const STRINGS = {
     samePrice: 'السعر العادي',
     doublePrice: 'ضعف السعر',
     paymentTitle: 'طريقة الدفع',
-    choosePayment: 'اختر طريقة الدفع',
     yourDetails: 'معلوماتك',
     name: 'الاسم الكامل',
     phone: 'رقم الهاتف',
@@ -258,7 +257,6 @@ const STRINGS = {
     errPhone: 'يرجى إدخال رقم هاتف صحيح',
     errCart: 'يرجى اختيار خدمة واحدة على الأقل',
     errServiceType: 'يرجى اختيار الخدمة في الصالون أو في المنزل',
-    errPayment: 'يرجى اختيار طريقة الدفع',
     errTime: 'يرجى اختيار المكان والتاريخ والوقت',
     errTaken: 'عذراً، تمّ حجز هذا الوقت للتوّ. يرجى اختيار وقت آخر.',
     errTooSoon: 'أصبح هذا الوقت بعد أقل من 30 دقيقة، فلا يمكن حجزه عبر الموقع. يرجى اختيار وقت لاحق أو التواصل معنا عبر واتساب.',
@@ -345,7 +343,6 @@ const STRINGS = {
     samePrice: 'Prix standard',
     doublePrice: 'Prix ×2',
     paymentTitle: 'Mode de paiement',
-    choosePayment: 'Choisissez votre mode de paiement',
     yourDetails: 'Vos coordonnées',
     name: 'Nom complet',
     phone: 'Numéro de téléphone',
@@ -367,7 +364,6 @@ const STRINGS = {
     errPhone: 'Veuillez saisir un numéro valide',
     errCart: 'Veuillez choisir au moins un service',
     errServiceType: 'Veuillez choisir salon ou domicile',
-    errPayment: 'Veuillez choisir un mode de paiement',
     errTime: 'Veuillez choisir le lieu, la date et l’heure',
     errTaken: 'Désolé, ce créneau vient d’être réservé par quelqu’un d’autre. Veuillez en choisir un autre.',
     errTooSoon: 'Ce créneau est maintenant à moins de 30 minutes et ne peut plus être réservé en ligne. Veuillez choisir une heure plus tardive ou nous contacter sur WhatsApp.',
@@ -856,7 +852,7 @@ export default function AppointmentPage() {
   const [date, setDate] = useState('');
   const [hour, setHour] = useState('');
   const [serviceType, setServiceType] = useState(''); // 'salon' | 'home'
-  const [paymentMethod, setPaymentMethod] = useState(''); // 'whish' | 'card' | 'bank'
+  const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD); // 'whish' | 'card' | 'bank' | 'cash'
   const [taxPercent, setTaxPercent] = useState(0);
   const [outsideFactor, setOutsideFactor] = useState(DEFAULT_OUTSIDE_FACTOR); // set in the dashboard
 
@@ -1194,7 +1190,6 @@ export default function AppointmentPage() {
     const e = contactErrors();
     if (!staff) e.staff = t.errStaff;
     if (!serviceType) e.serviceType = t.errServiceType;
-    if (!paymentMethod) e.paymentMethod = t.errPayment;
     if (cartItems.length === 0) e.cart = t.errCart;
     setErrors(e);
     if (e.staff) goTo(1);
@@ -1346,7 +1341,7 @@ export default function AppointmentPage() {
     setDate('');
     setHour('');
     setServiceType('');
-    setPaymentMethod('');
+    setPaymentMethod(DEFAULT_PAYMENT_METHOD);
     setStaff('');
     setForm({ name: user?.name || '', phone: user?.phone || '', email: user?.email || '', notes: '' });
     setErrors({});
@@ -1868,24 +1863,17 @@ export default function AppointmentPage() {
                 <select
                   id="fr-payment"
                   aria-labelledby="fr-payment-title"
-                  className={`fr-input ${errors.paymentMethod ? 'has-error' : ''}`}
+                  className="fr-input"
                   value={paymentMethod}
-                  onChange={(e) => {
-                    setPaymentMethod(e.target.value);
-                    setErrors((x) => ({ ...x, paymentMethod: undefined }));
-                  }}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
                 >
-                  <option value="" disabled>
-                    {t.choosePayment}
-                  </option>
                   {PAYMENT_METHODS.map((p) => (
                     <option key={p.id} value={p.id}>
                       {/* the % is isolated so Arabic shows "(+1.5%)" whole, not split around the Latin name */}
-                      {`${m.paymentMethods[p.id]} (\u2066+${p.fee}%\u2069)`}
+                      {p.fee ? `${m.paymentMethods[p.id]} (\u2066+${p.fee}%\u2069)` : m.paymentMethods[p.id]}
                     </option>
                   ))}
                 </select>
-                {errors.paymentMethod && <p className="fr-error">{errors.paymentMethod}</p>}
               </div>
 
               <h2 className="fr-h2">{t.selectServices}</h2>

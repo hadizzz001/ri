@@ -4,6 +4,7 @@ import clientPromise from '../../lib/mongodb';
 import { getCurrentUser } from '../../lib/auth';
 import { sendClientConfirmation } from '../../lib/appointmentEmails';
 import {
+  DEFAULT_PAYMENT_METHOD,
   SERVICE_TYPES,
   bookingTotals,
   isPaymentMethod,
@@ -44,7 +45,7 @@ export async function POST(request) {
       cart = [],
       lang = 'en',
       staff,
-      paymentMethod,
+      paymentMethod: sentPaymentMethod,
     } = body;
     const country = String(body.country || '').trim();
     const city = String(body.city || '').trim();
@@ -103,8 +104,9 @@ export async function POST(request) {
     if (!SERVICE_TYPES.includes(serviceType)) {
       return NextResponse.json({ error: 'Please choose salon or home service' }, { status: 400 });
     }
-    // Its fee is part of the price. A page opened before the field existed
-    // doesn't send one: reloading it shows the field.
+    // Its fee is part of the price. None sent (a page opened before the field
+    // existed) is cash, the page's own default; anything else must be known.
+    const paymentMethod = sentPaymentMethod || DEFAULT_PAYMENT_METHOD;
     if (!isPaymentMethod(paymentMethod)) {
       return NextResponse.json(
         { error: 'Please reload the page and choose a payment method.', code: 'payment-method' },
@@ -191,7 +193,7 @@ export async function POST(request) {
       lang: ['ar', 'fr'].includes(lang) ? lang : 'en',
       staff, // 'rafi' | 'regular' ('hijab' is booked on WhatsApp) — the team column on the dashboard
       serviceType, // 'salon' | 'home'
-      paymentMethod, // 'whish' | 'card' (Visa / Mastercard) | 'bank'
+      paymentMethod, // 'whish' | 'card' (Visa / Mastercard) | 'bank' | 'cash'
       cart: lineItems,
       outsideFactor, // the outside-Lebanon multiplier in force (named in the price note)
       subtotal,

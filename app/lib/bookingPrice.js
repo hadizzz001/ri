@@ -13,7 +13,8 @@
  *    is always tax free.
  *  - The payment method picked on the last step adds its fee, a percentage
  *    of everything above (tax included): Whish 1.5%, Visa / Mastercard and
- *    bank transfer 3.5%. The dashboard can change the method later.
+ *    bank transfer 3.5%, cash nothing (cash is picked until the client
+ *    chooses another). The dashboard can change the method later.
  *  - Bookings outside Lebanon are confirmed with a 25% deposit of the
  *    total; bookings inside Lebanon need none.
  *
@@ -75,11 +76,15 @@ export const PAYMENT_METHODS = [
   { id: 'whish', fee: 1.5 },
   { id: 'card', fee: 3.5 }, // Visa / Mastercard
   { id: 'bank', fee: 3.5 }, // bank transfer
+  { id: 'cash', fee: 0 },
 ];
+
+/** Every booking has a method: this one until the client picks another (or when none is sent). */
+export const DEFAULT_PAYMENT_METHOD = 'cash';
 
 export const isPaymentMethod = (id) => PAYMENT_METHODS.some((p) => p.id === id);
 
-/** The fee of a payment method, in % (0 before one is picked). */
+/** The fee of a payment method, in % (0 for cash, and for older bookings without one). */
 export const paymentFeePercent = (id) => PAYMENT_METHODS.find((p) => p.id === id)?.fee || 0;
 
 /**

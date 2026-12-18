@@ -11,9 +11,10 @@
  *  - On phones the list opens full screen, rendered in <body> so the site
  *    header and the floating WhatsApp / booking buttons can't cover it.
  *
- * options: [{ value, label, keywords?, tag? }] — `keywords` are matched too
- * (e.g. the English name on the Arabic page), `tag` is a small note shown
- * next to the name (e.g. "Not available").
+ * options: [{ value, label, keywords?, tag?, display? }] — `keywords` are
+ * matched too (e.g. the English name on the Arabic page), `tag` is a small
+ * note shown next to the name (e.g. "Not available"), `display` replaces the
+ * label and tag in the closed field (the phone code shows only 🇱🇧 +961).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -63,6 +64,7 @@ export default function SearchSelect({
   hasError = false,
   dir = 'ltr',
   lang = 'en',
+  className = '',
 }) {
   const [open, setOpen] = useState(false);
   const [sheet, setSheet] = useState(false); // full screen (phones)
@@ -197,7 +199,7 @@ export default function SearchSelect({
   };
 
   const panel = (
-    <div className={`fr-ss-panel ${sheet ? 'is-sheet' : ''}`} ref={panelRef}>
+    <div className={`fr-ss-panel ${sheet ? 'is-sheet' : ''}`} ref={panelRef} dir={dir}>
       {sheet && (
         <div className="fr-ss-head">
           <span className="fr-ss-title">{label}</span>
@@ -263,7 +265,7 @@ export default function SearchSelect({
   );
 
   return (
-    <div className={`fr-ss ${open ? 'is-open' : ''}`} ref={rootRef}>
+    <div className={`fr-ss ${open ? 'is-open' : ''} ${className}`} ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -277,8 +279,8 @@ export default function SearchSelect({
         onClick={() => (open ? closeList(true) : openList())}
         onKeyDown={onTriggerKey}
       >
-        <span className="fr-ss-value">{selected ? selected.label : placeholder}</span>
-        {selected?.tag ? <span className="fr-ss-tag">{selected.tag}</span> : null}
+        <span className="fr-ss-value">{selected ? selected.display || selected.label : placeholder}</span>
+        {selected?.tag && !selected.display ? <span className="fr-ss-tag">{selected.tag}</span> : null}
       </button>
 
       {open &&

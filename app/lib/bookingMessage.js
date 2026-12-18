@@ -236,7 +236,8 @@ export function buildBookingText(booking, lang = 'en') {
     `*${t.details}*`,
     booking.reference ? `${t.reference}: ${booking.reference}` : null,
     `${t.name}: ${booking.name}`,
-    `${t.phone}: ${booking.phone}`,
+    // kept left to right in Arabic, or +961 71 123 456 shows its groups reversed
+    `${t.phone}: ${lang === 'ar' ? `\u2066${booking.phone}\u2069` : booking.phone}`,
     `${t.email}: ${booking.email}`,
     `${t.location}: ${booking.city}, ${booking.country}`,
     t.staffs[booking.staff] ? `${t.staff}: ${t.staffs[booking.staff]}` : null,

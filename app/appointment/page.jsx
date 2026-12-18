@@ -26,6 +26,9 @@
  * than 3 hours away can: the reservation is saved, those times are marked
  * (SoonNotice) and the client is asked to continue on WhatsApp.
  * The country and city fields have a search box (SearchSelect.jsx).
+ * The phone has a country code picker (Lebanon +961 first) and is spaced and
+ * checked as numbers of that country are (lib/phoneNumbers.js: digits,
+ * groups, the leading 0 dropped); it is saved as +961 71 123 456.
  *
  * On confirm: the booking is stored in MongoDB, a confirmation email is sent
  * with Resend (plus reminder emails 2 & 1 day before via /api/booking/reminders)
@@ -33,7 +36,7 @@
  * (see openWhatsAppTab / handleConfirm for how pop-up blockers are avoided).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './appointment.css';
 import './appointment-steps.css';
 import { useLanguage } from '../context/LanguageContext';
@@ -63,6 +66,19 @@ import {
   timeZoneOf,
 } from '../lib/bookingOptions';
 import { worldCountryOptions } from '../lib/worldCountries';
+import {
+  DEFAULT_PHONE_COUNTRY,
+  formatPhoneTyping,
+  internationalPhone,
+  isValidPhone,
+  lengthsText,
+  nationalDigits,
+  parseInternational,
+  phoneCountryName,
+  phoneCountryOptions,
+  phoneRules,
+  splitPhone,
+} from '../lib/phoneNumbers';
 import SearchSelect from './SearchSelect';
 
 /* --------------------------------------------------------------------- i18n */
@@ -134,6 +150,8 @@ const STRINGS = {
     yourDetails: 'Your details',
     name: 'Full name',
     phone: 'Phone number',
+    phoneCode: 'Country code',
+    searchPhoneCode: 'Search country or code',
     email: 'Email address',
     notes: 'Notes (optional)',
     notesPh: 'Anything we should know before your visit?',
@@ -150,6 +168,9 @@ const STRINGS = {
     errRequired: 'This field is required',
     errEmail: 'Please enter a valid email address',
     errPhone: 'Please enter a valid phone number',
+    errPhoneFor: (country, code, digits, example) =>
+      `Please enter a valid phone number for ${country} (${code}): ${digits} digits${example ? `, e.g. ${example}` : ''}`,
+    lengthWords: { or: ' or ', to: ' to ', comma: ', ' },
     errCart: 'Please select at least one service',
     errServiceType: 'Please choose salon or home service',
     errTime: 'Please choose the place, date and time',
@@ -239,6 +260,8 @@ const STRINGS = {
     yourDetails: 'معلوماتك',
     name: 'الاسم الكامل',
     phone: 'رقم الهاتف',
+    phoneCode: 'رمز الدولة',
+    searchPhoneCode: 'ابحث عن دولة أو رمز',
     email: 'البريد الإلكتروني',
     notes: 'ملاحظات (اختياري)',
     notesPh: 'هل من شيء يجب أن نعرفه قبل زيارتك؟',
@@ -255,6 +278,10 @@ const STRINGS = {
     errRequired: 'هذا الحقل مطلوب',
     errEmail: 'يرجى إدخال بريد إلكتروني صحيح',
     errPhone: 'يرجى إدخال رقم هاتف صحيح',
+    // 3 to 10 أرقام, 11 and up رقماً
+    errPhoneFor: (country, code, digits, example, many) =>
+      `يرجى إدخال رقم هاتف صحيح في ${country} (${code}): ${digits} ${many ? 'رقماً' : 'أرقام'}${example ? `، مثلاً ${example}` : ''}`,
+    lengthWords: { or: ' أو ', to: ' إلى ', comma: '، ' },
     errCart: 'يرجى اختيار خدمة واحدة على الأقل',
     errServiceType: 'يرجى اختيار الخدمة في الصالون أو في المنزل',
     errTime: 'يرجى اختيار المكان والتاريخ والوقت',
@@ -346,6 +373,8 @@ const STRINGS = {
     yourDetails: 'Vos coordonnées',
     name: 'Nom complet',
     phone: 'Numéro de téléphone',
+    phoneCode: 'Indicatif du pays',
+    searchPhoneCode: 'Rechercher un pays ou un indicatif',
     email: 'Adresse e-mail',
     notes: 'Remarques (facultatif)',
     notesPh: 'Quelque chose à savoir avant votre visite ?',
@@ -362,6 +391,9 @@ const STRINGS = {
     errRequired: 'Ce champ est obligatoire',
     errEmail: 'Veuillez saisir une adresse e-mail valide',
     errPhone: 'Veuillez saisir un numéro valide',
+    errPhoneFor: (country, code, digits, example) =>
+      `Veuillez saisir un numéro valide — ${country} (${code}) : ${digits} chiffres${example ? `, ex. ${example}` : ''}`,
+    lengthWords: { or: ' ou ', to: ' à ', comma: ', ' },
     errCart: 'Veuillez choisir au moins un service',
     errServiceType: 'Veuillez choisir salon ou domicile',
     errTime: 'Veuillez choisir le lieu, la date et l’heure',
@@ -628,6 +660,25 @@ const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 
 const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim());
 
+/** Left-to-right inside any text, so +961 71 123 456 isn't reordered in Arabic */
+const ltr = (s) => `\u2066${s}\u2069`;
+
+/** What a phone number of that country looks like: its code, how many digits, an example. */
+const phoneMessage = (t, lang, iso) => {
+  const r = phoneRules(iso);
+  if (!r) return t.errPhone;
+  return t.errPhoneFor(
+    phoneCountryName(iso, lang),
+    ltr(`+${r.dial}`),
+    lengthsText(r.lengths, t.lengthWords),
+    r.example ? ltr(r.example) : '',
+    r.lengths[r.lengths.length - 1] > 10
+  );
+};
+
+/** Digits and a leading + in a piece of the phone box (what the caret is kept after). */
+const phoneChars = (s) => String(s || '').replace(/[^\d+]/g, '');
+
 const prettyDate = (iso, lang) => {
   if (!iso) return '';
   const [y, m, d] = iso.split('-').map(Number);
@@ -856,7 +907,8 @@ export default function AppointmentPage() {
   const [taxPercent, setTaxPercent] = useState(0);
   const [outsideFactor, setOutsideFactor] = useState(DEFAULT_OUTSIDE_FACTOR); // set in the dashboard
 
-  const [form, setForm] = useState({ name: '', phone: '', email: '', notes: '' });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', notes: '' }); // phone: the number box, without its code
+  const [phoneCountry, setPhoneCountry] = useState(DEFAULT_PHONE_COUNTRY); // the code picked beside it ('LB' = +961)
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(null);
@@ -984,6 +1036,7 @@ export default function AppointmentPage() {
     [country, lang, settings, perCity, firstOpenCity, t]
   );
   const worldList = useMemo(() => worldCountryOptions(lang), [lang]);
+  const phoneCodes = useMemo(() => phoneCountryOptions(lang), [lang]);
   const placeChosen = !!country && !!city;
 
   /** The country: '' (none yet), 'open', 'locked' (from the dashboard) or 'none' (no free date ahead in any city). */
@@ -1129,23 +1182,113 @@ export default function AppointmentPage() {
     setHour('');
   }, [date]);
 
+  /** A saved phone (the account's) for the form: its code goes to the picker, the rest to the box. */
+  const savedPhone = (value) => {
+    if (!value) return null;
+    const { iso, national } = splitPhone(value, phoneCountry);
+    return { iso, box: formatPhoneTyping(iso, national) };
+  };
+
   // A signed-in client's details are filled in (the booking then also shows
   // up under My account, where it can be cancelled)
   useEffect(() => {
     if (!user) return;
+    const saved = form.phone ? null : savedPhone(user.phone);
+    if (saved) setPhoneCountry(saved.iso);
     setForm((f) => ({
       ...f,
       name: f.name || user.name || '',
-      phone: f.phone || user.phone || '',
+      phone: f.phone || saved?.box || '',
       email: f.email || user.email || '',
     }));
+    // only when the account changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  /* -------------------------------------------------------------- phone */
+
+  const phoneRef = useRef(null);
+  const phoneCaret = useRef(null); // digits (and +) to keep before the caret once the box is re-spaced
+
+  // The caret stays after the same digits when spaces come and go
+  useLayoutEffect(() => {
+    const el = phoneRef.current;
+    const want = phoneCaret.current;
+    phoneCaret.current = null;
+    if (!el || want == null || document.activeElement !== el) return;
+    let pos = 0;
+    for (let seen = 0; pos < el.value.length && seen < want; pos += 1) if (/[\d+]/.test(el.value[pos])) seen += 1;
+    el.setSelectionRange(pos, pos);
+  }, [form.phone]);
+
+  /**
+   * Typing in the number box: the digits are spaced as numbers of the picked
+   * country are. A number typed or pasted with its code (+966 50…, 00966…)
+   * moves the code to the picker. Too many digits for that country says so
+   * right away (often the code is still Lebanon's); any other message about
+   * the number goes as soon as it is edited.
+   */
+  const onPhoneInput = (e) => {
+    const el = e.target;
+    let value = el.value;
+    let caret = el.selectionStart ?? value.length;
+    // Backspace / Delete on a space takes the digit beside it, not just the space
+    const type = e.nativeEvent?.inputType;
+    if (
+      (type === 'deleteContentBackward' || type === 'deleteContentForward') &&
+      value.length < form.phone.length &&
+      phoneChars(value) === phoneChars(form.phone)
+    ) {
+      let i = caret;
+      if (type === 'deleteContentBackward') {
+        i -= 1;
+        while (i >= 0 && !/\d/.test(value[i])) i -= 1;
+      } else {
+        while (i < value.length && !/\d/.test(value[i])) i += 1;
+      }
+      if (i >= 0 && i < value.length) {
+        value = value.slice(0, i) + value.slice(i + 1);
+        if (type === 'deleteContentBackward') caret = i;
+      }
+    }
+    let iso = phoneCountry;
+    let keep = phoneChars(value.slice(0, caret)).length;
+    const intl = parseInternational(value, phoneCountry);
+    if (intl) {
+      iso = intl.iso;
+      value = intl.national;
+      keep = null; // the caret goes to the end
+    }
+    const box = formatPhoneTyping(iso, value);
+    phoneCaret.current = keep;
+    if (iso !== phoneCountry) setPhoneCountry(iso);
+    setForm((f) => ({ ...f, phone: box }));
+    const r = phoneRules(iso);
+    const tooLong = !!r && !box.startsWith('+') && nationalDigits(iso, box).length > r.lengths[r.lengths.length - 1];
+    setErrors((er) =>
+      tooLong ? { ...er, phone: phoneMessage(t, lang, iso) } : er.phone ? { ...er, phone: undefined } : er
+    );
+  };
+
+  // Leaving the box: a right number is shown as it is saved (no leading 0, no code typed twice)
+  const onPhoneBlur = () => {
+    if (isValidPhone(phoneCountry, form.phone))
+      setForm((f) => ({ ...f, phone: formatPhoneTyping(phoneCountry, nationalDigits(phoneCountry, f.phone)) }));
+  };
+
+  // Another code: the number is spaced for it, then typed on (the picker hands the focus back first)
+  const choosePhoneCountry = (iso) => {
+    setPhoneCountry(iso);
+    setForm((f) => ({ ...f, phone: formatPhoneTyping(iso, f.phone) }));
+    setErrors((er) => (er.phone ? { ...er, phone: undefined } : er));
+    window.setTimeout(() => phoneRef.current?.focus({ preventScroll: true }), 0);
+  };
 
   const contactErrors = () => {
     const e = {};
     if (!form.name.trim()) e.name = t.errRequired;
     if (!form.phone.trim()) e.phone = t.errRequired;
-    else if (form.phone.replace(/\D/g, '').length < 6) e.phone = t.errPhone;
+    else if (!isValidPhone(phoneCountry, form.phone)) e.phone = phoneMessage(t, lang, phoneCountry);
     if (!form.email.trim()) e.email = t.errRequired;
     else if (!isEmail(form.email)) e.email = t.errEmail;
     if (!clientCountry) e.clientCountry = t.errRequired;
@@ -1220,6 +1363,8 @@ export default function AppointmentPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
+          phone: internationalPhone(phoneCountry, form.phone), // +961 71 123 456
+          phoneCountry,
           clientCountry,
           country,
           city,
@@ -1248,6 +1393,10 @@ export default function AppointmentPage() {
           setHour('');
           setErrors({ time: t.errTooSoon });
           setStep(2);
+        } else if (result.code === 'phone') {
+          // The number isn't one of that country (checked again by the API): back to it
+          setErrors({ phone: phoneMessage(t, lang, phoneCountry) });
+          goTo(2);
         } else if (result.code === 'whatsapp-only') {
           // Hijab is booked on WhatsApp: back to step 1, where HijabNotice says so
           setStaff('hijab');
@@ -1282,6 +1431,7 @@ export default function AppointmentPage() {
 
       const payload = {
         ...form,
+        phone: result.phone || internationalPhone(phoneCountry, form.phone), // as saved: +961 71 123 456
         country,
         city: result.city || city,
         date,
@@ -1343,7 +1493,9 @@ export default function AppointmentPage() {
     setServiceType('');
     setPaymentMethod(DEFAULT_PAYMENT_METHOD);
     setStaff('');
-    setForm({ name: user?.name || '', phone: user?.phone || '', email: user?.email || '', notes: '' });
+    const saved = savedPhone(user?.phone);
+    if (saved) setPhoneCountry(saved.iso);
+    setForm({ name: user?.name || '', phone: saved?.box || '', email: user?.email || '', notes: '' });
     setErrors({});
   };
 
@@ -1661,16 +1813,47 @@ export default function AppointmentPage() {
 
                 <div className="fr-field">
                   <label htmlFor="fr-phone">{t.phone}</label>
-                  <input
-                    id="fr-phone"
-                    inputMode="tel"
-                    className={`fr-input ${errors.phone ? 'has-error' : ''}`}
-                    value={form.phone}
-                    onChange={(e) =>
-                      setForm({ ...form, phone: e.target.value.replace(/[^\d+ ]/g, '') })
-                    }
-                  />
-                  {errors.phone && <p className="fr-error">{errors.phone}</p>}
+                  {/* +961 71 123 456 reads left to right in every language */}
+                  <div className="fr-phone" dir="ltr">
+                    <span id="fr-phone-code-label" className="fr-sr">
+                      {t.phoneCode}
+                    </span>
+                    <SearchSelect
+                      id="fr-phone-code"
+                      labelId="fr-phone-code-label"
+                      label={t.phoneCode}
+                      className="fr-phone-code"
+                      value={phoneCountry}
+                      options={phoneCodes}
+                      onChange={choosePhoneCountry}
+                      placeholder="+"
+                      searchPlaceholder={t.searchPhoneCode}
+                      noResults={t.noMatches}
+                      closeLabel={t.close}
+                      hasError={!!errors.phone}
+                      dir={t.dir}
+                      lang={lang}
+                    />
+                    <input
+                      id="fr-phone"
+                      ref={phoneRef}
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      className={`fr-input ${errors.phone ? 'has-error' : ''}`}
+                      placeholder={phoneRules(phoneCountry)?.example}
+                      value={form.phone}
+                      onChange={onPhoneInput}
+                      onBlur={onPhoneBlur}
+                      aria-invalid={!!errors.phone}
+                      aria-describedby={errors.phone ? 'fr-phone-error' : undefined}
+                    />
+                  </div>
+                  {errors.phone && (
+                    <p className="fr-error" id="fr-phone-error">
+                      {errors.phone}
+                    </p>
+                  )}
                 </div>
               </div>
 

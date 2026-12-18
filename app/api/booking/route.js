@@ -14,6 +14,7 @@ import {
 } from '../../lib/bookingPrice';
 import { bookingClock, hoursFor, isCity, isLockedPlace, startsBy, timeZoneOf } from '../../lib/bookingOptions';
 import { getBookingSettings } from '../../lib/bookingSettings';
+import { internationalPhone, splitPhone } from '../../lib/phoneNumbers';
 import { scheduleHourReminder } from '../../lib/hourReminders';
 import { GUEST_COOKIE, guestCookieOptions, guestSession, notifyBooking } from '../../lib/notifications';
 
@@ -36,7 +37,7 @@ export async function POST(request) {
     const body = await request.json();
     const {
       name,
-      phone,
+      phone: sentPhone,
       email,
       notes = '',
       date,
@@ -50,9 +51,21 @@ export async function POST(request) {
     const country = String(body.country || '').trim();
     const city = String(body.city || '').trim();
     const clientCountry = String(body.clientCountry || '').trim();
+    let phone = String(sentPhone || '').trim();
 
     if (!name || !phone || !isEmail(email) || !country || !city || !date || !hour) {
       return NextResponse.json({ error: 'Missing or invalid fields' }, { status: 400 });
+    }
+    // The phone comes as +961 71 123 456 with the country picked beside it,
+    // and is checked again (lib/phoneNumbers.js) and saved in that form. A
+    // page opened before the code picker existed sends no country: its
+    // number is kept as typed.
+    if (body.phoneCountry !== undefined) {
+      const { iso, national } = splitPhone(phone, String(body.phoneCountry || ''));
+      phone = internationalPhone(iso, national);
+      if (!phone) {
+        return NextResponse.json({ error: 'Please enter a valid phone number', code: 'phone' }, { status: 400 });
+      }
     }
     if (WHATSAPP_ONLY_STAFF.includes(staff)) {
       return NextResponse.json(
@@ -254,6 +267,7 @@ export async function POST(request) {
       reference,
       shortNotice,
       insertedId: result.insertedId,
+      phone, // as saved: +961 71 123 456
       city,
       serviceType,
       subtotal,

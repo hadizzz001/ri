@@ -11,9 +11,10 @@ export async function GET() {
     const collection = db.collection('Product'); // Replace with your collection name
 
     // Services are ordered by category then by their position inside the category
+    // (the id settles ties, so the Services Menu page and the dashboard show the same order)
     const data = await collection
       .find({})
-      .sort({ catOrder: 1, order: 1 })
+      .sort({ catOrder: 1, order: 1, _id: 1 })
       .toArray();
 
     return NextResponse.json(data); // Return data as JSON
